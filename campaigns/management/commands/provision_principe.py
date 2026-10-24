@@ -22,6 +22,7 @@ the prize on (campaign, name).
 """
 
 from datetime import datetime
+from zoneinfo import ZoneInfo
 
 from django.core.management.base import BaseCommand, CommandError
 from django.utils import timezone
@@ -52,7 +53,7 @@ DISPLAY_TITLE = "Príncipe te pone en ruedas"
 PRIMARY = "#da291c"
 SIDEBAR = "#203978"
 
-# "Promoción válida del 14 de septiembre al 23 de octubre." — page footer.
+# "Promoción válida del 14 de septiembre al 1 de noviembre." — page footer.
 # The enforced window must match the advertised one: entries taken outside the
 # published period are a problem for a prize draw.
 #
@@ -63,7 +64,10 @@ SIDEBAR = "#203978"
 # the database and stay draw-eligible; they simply predate the promo as it is
 # now advertised. That is the deliberate choice: the printed dates win.
 START = timezone.make_aware(datetime(2026, 9, 14, 0, 0))
-END = timezone.make_aware(datetime(2026, 10, 23, 23, 59))
+# Extended on 24 October from the original 23 October close. The end is pinned
+# to Costa Rica time: under the project's UTC default the old 23:59 closed the
+# form at 17:59 local.
+END = datetime(2026, 11, 1, 23, 59, tzinfo=ZoneInfo("America/Costa_Rica"))
 
 PRIZE_NAME = "Bicicleta"
 PRIZE_QUANTITY = 30

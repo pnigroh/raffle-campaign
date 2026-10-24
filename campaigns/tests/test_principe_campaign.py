@@ -8,6 +8,7 @@ import shutil
 import tempfile
 from io import BytesIO
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 from django.conf import settings
 from django.core.files.uploadedfile import SimpleUploadedFile
@@ -122,7 +123,8 @@ class ProvisionPrincipeTests(_IsolatedRootsMixin, TestCase):
         self._run()
         c = Campaign.objects.get(slug="principe-ruedas-cr")
         self.assertEqual((c.start_date.month, c.start_date.day), (9, 14))
-        self.assertEqual((c.end_date.month, c.end_date.day), (10, 23))
+        end = c.end_date.astimezone(ZoneInfo("America/Costa_Rica"))
+        self.assertEqual((end.month, end.day, end.hour, end.minute), (11, 1, 23, 59))
         self.assertEqual(c.start_date.year, 2026)
 
     def test_rerun_leaves_an_existing_campaign_window_alone(self):
@@ -149,7 +151,8 @@ class ProvisionPrincipeTests(_IsolatedRootsMixin, TestCase):
         self._run(reset_dates=True)
         c = Campaign.objects.get(slug="principe-ruedas-cr")
         self.assertEqual((c.start_date.month, c.start_date.day), (9, 14))
-        self.assertEqual((c.end_date.month, c.end_date.day), (10, 23))
+        end = c.end_date.astimezone(ZoneInfo("America/Costa_Rica"))
+        self.assertEqual((end.month, end.day, end.hour, end.minute), (11, 1, 23, 59))
 
     def test_default_domain_is_the_canonical_hostname(self):
         """promoprincipe.com replaced bimbotepremia.com as the campaign's host."""
@@ -285,7 +288,7 @@ class PrincipeFormRenderTests(_IsolatedRootsMixin, TestCase):
         """The dates are set as HTML, not baked into art, so copy edits are cheap."""
         for url in (self.url, f"{self.url}success/"):
             html = self.client.get(url).content.decode()
-            self.assertIn("Promoción válida del 14 de septiembre al 23 de octubre.",
+            self.assertIn("Promoción válida del 14 de septiembre al 1 de noviembre.",
                           html, f"promo window missing from {url}")
             self.assertIn("carácter ilustrativo", html)
             self.assertNotIn("footer_text.png", html)
