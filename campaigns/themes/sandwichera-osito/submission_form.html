@@ -6,7 +6,7 @@
   <title>{{ campaign.display_title|default:campaign.name }}</title>
   <link rel="preload" href="{% theme_static 'fonts/Dosis.ttf' %}" as="font" type="font/ttf" crossorigin="anonymous">
   <link rel="icon" type="image/svg+xml" href="{% theme_static 'img/paw.svg' %}">
-  <link rel="stylesheet" href="{% theme_static 'css/theme.css' %}?v=1">
+  <link rel="stylesheet" href="{% theme_static 'css/theme.css' %}?v=2">
 </head>
 <body>
 <section class="hero">
@@ -23,7 +23,7 @@
     <div class="hero-copy">
       <h1 class="lockup">
         <span class="lockup-line">¡{% if campaign.wording == 'tu' %}Participa{% else %}Participá{% endif %} por una</span>
-        <img src="{% theme_static 'img/headline.svg' %}" alt="Sandwichera de Osito!" width="455" height="56">
+        <img src="{% theme_static 'img/headline.svg' %}?v=2" alt="Sandwichera de Osito!" width="455" height="56">
       </h1>
       <div class="panel">
         <img class="sticker" src="{% if campaign.wording == 'tu' %}{% theme_static 'img/sticker_tu.svg' %}{% else %}{% theme_static 'img/sticker_vos.svg' %}{% endif %}" alt="Etiqueta de la promoción en el empaque de tu Pan Bimbo" width="200" height="150">
@@ -40,7 +40,7 @@
 
 <main class="entry" id="registro">
   {% if campaign_open %}
-    <form id="entryForm" method="post" action="#registro" enctype="multipart/form-data" novalidate>
+    <form id="entryForm" method="post" action="#registro" novalidate>
       {% csrf_token %}
       {% load dynamic_form_tags %}
       {% if form.non_field_errors %}<div class="notice">{{ form.non_field_errors }}</div>{% endif %}
@@ -59,7 +59,7 @@
   {% endif %}
   <p class="lockup">
       <span class="lockup-line">¡{% if campaign.wording == 'tu' %}Participa{% else %}Participá{% endif %} por una</span>
-      <img src="{% theme_static 'img/headline.svg' %}" alt="Sandwichera de Osito!" width="455" height="56">
+      <img src="{% theme_static 'img/headline.svg' %}?v=2" alt="Sandwichera de Osito!" width="455" height="56">
     </p>
 </main>
 
@@ -71,7 +71,6 @@
   var MSG = {
     required: "{% if campaign.wording == 'tu' %}Completa{% else %}Completá{% endif %} este campo.",
     email: "{% if campaign.wording == 'tu' %}Revisa{% else %}Revisá{% endif %} tu correo electrónico.",
-    file: "{% if campaign.wording == 'tu' %}Sube{% else %}Subí{% endif %} una foto de tu factura de compra.",
     consent: "Necesitamos tu consentimiento para participar.",
     sending: "Enviando tu participación…"
   };
@@ -82,7 +81,6 @@
   function problem(el) {
     if (!el.required) return "";
     if (el.type === "checkbox") return el.checked ? "" : MSG.consent;
-    if (el.type === "file") return el.files.length ? "" : MSG.file;
     var value = el.value.trim();
     if (!value) return MSG.required;
     return el.type === "email" && !EMAIL.test(value) ? MSG.email : "";
@@ -96,66 +94,19 @@
   }
   var fields = Array.from(form.querySelectorAll("input:not([type=hidden]), select, textarea"));
   fields.forEach(function (el) {
-    if (el.type !== "file") el.addEventListener("blur", function () { mark(el); });
+    el.addEventListener("blur", function () { mark(el); });
     el.addEventListener("change", function () { mark(el); });
     el.addEventListener("input", function () {
       if (el.closest(".has-error")) mark(el);
     });
   });
 
-  // --- Photo: shrink it here, so a phone picture is not a 5 MB upload. ---
-  var MAX_EDGE = 1600, QUALITY = 0.82, GIVE_UP_MS = 8000;
-  var photoReady = Promise.resolve();
-  var input = form.querySelector("input[type=file]");
-  var drop = input.closest("[data-upload-drop]");
-  var thumb = drop.querySelector("[data-upload-thumb]");
-  var label = drop.querySelector("[data-upload-filename]");
-
-  function shrink(file) {
-    return createImageBitmap(file, { imageOrientation: "from-image" }).then(function (photo) {
-      var scale = Math.min(1, MAX_EDGE / Math.max(photo.width, photo.height));
-      var canvas = document.createElement("canvas");
-      canvas.width = Math.round(photo.width * scale);
-      canvas.height = Math.round(photo.height * scale);
-      canvas.getContext("2d").drawImage(photo, 0, 0, canvas.width, canvas.height);
-      return new Promise(function (done) { canvas.toBlob(done, "image/jpeg", QUALITY); });
-    });
-  }
-  function preview(file) {
-    if (thumb.src) URL.revokeObjectURL(thumb.src);
-    thumb.hidden = true;
-    thumb.removeAttribute("src");
-    drop.classList.toggle("has-file", !!file);
-    label.hidden = !file;
-    label.textContent = file ? file.name : "";
-    if (file) thumb.src = URL.createObjectURL(file);
-  }
-  thumb.addEventListener("load", function () { thumb.hidden = false; });
-
-  input.addEventListener("change", function () {
-    var original = input.files[0];
-    preview(original);
-    photoReady = Promise.resolve();
-    if (!original) return;
-    var gaveUp = new Promise(function (done) { setTimeout(done, GIVE_UP_MS); });
-    photoReady = Promise.race([Promise.resolve(original).then(shrink), gaveUp])
-      .then(function (small) {
-        // Another photo may have been chosen meanwhile.
-        if (!small || small.size >= original.size || input.files[0] !== original) return;
-        var files = new DataTransfer();
-        files.items.add(new File([small], original.name.replace(/\.[^.]*$/, "") + ".jpg",
-                                 { type: "image/jpeg" }));
-        input.files = files.files;
-      })
-      .catch(function () { /* Keep the original; the server decides. */ });
-  });
-
-  // --- Submit: once, and only after the photo is ready. ---
+  // --- Submit once. ---
   var sending = false;
   form.addEventListener("submit", function (e) {
-    e.preventDefault();
+    var bad = !sending && fields.filter(mark)[0];
+    if (sending || bad) e.preventDefault();
     if (sending) return;
-    var bad = fields.filter(mark)[0];
     if (bad) {
       bad.closest(".field, .consent").scrollIntoView({ block: "center" });
       bad.focus({ preventScroll: true });
@@ -164,7 +115,6 @@
     sending = true;
     form.querySelector("[data-submit]").disabled = true;
     form.querySelector("[data-sending]").textContent = MSG.sending;
-    photoReady.then(function () { form.submit(); });
   });
   // Coming back with the browser's Back button must not leave the form locked.
   window.addEventListener("pageshow", function (e) {

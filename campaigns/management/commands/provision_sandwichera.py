@@ -51,9 +51,7 @@ PRIZE_NAME = "Sandwichera de Osito"
 PRIZE_QUANTITY = 800  # per weekly draw
 
 
-def build_schema(wording):
-    upload = "Sube" if wording == Campaign.Wording.TU else "Subí"
-
+def build_schema():
     def builtin(key, label):
         return {"kind": "builtin", "key": key, "required": True, "label": label,
                 "placeholder": ""}
@@ -72,7 +70,6 @@ def build_schema(wording):
             builtin("email", "Correo electrónico"),
             custom("purchase_place", "text", "Lugar donde compraste el producto",
                    max_length=200),
-            builtin("image_1", f"{upload} aquí una foto de tu factura de compra"),
             custom("consent", "checkbox", CONSENT_TEXT),
         ],
     }
@@ -135,7 +132,7 @@ class Command(BaseCommand):
         campaign.display_title = DISPLAY_TITLE
         campaign.primary_color = PRIMARY
         campaign.sidebar_color = SIDEBAR
-        campaign.form_schema = build_schema(spec["wording"])
+        campaign.form_schema = build_schema()
         campaign.save()
 
         Prize.objects.get_or_create(

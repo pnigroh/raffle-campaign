@@ -35,13 +35,9 @@ in the admin (Campaign → Domain) and do not use `--domain` again.
 
 Follow `principe-launch.md` for DNS, `.env.prod`, nginx, the certificate and
 the deploy, using `provision_sandwichera` in place of `provision_principe`.
-Run `migrate`: this release adds migration 0024. Keep `client_max_body_size 20m`,
-because a photo the phone cannot shrink is sent at full size.
+Run `migrate`: this release adds migration 0024.
 
-**Check disk space first** (`df -h`). Photos should now be about 0.3 MB each
-instead of 2.4 MB, so 5,000 entries a week is roughly 1.5 GB a week. The nightly
-backups are kept on that same disk, three copies at a time, so allow for four
-times the photo total.
+The form takes no photos, so entries add almost nothing to the disk.
 
 ## Every Saturday
 

@@ -7,7 +7,6 @@ import re
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
-from django.core.files.uploadedfile import SimpleUploadedFile
 from django.core.management import call_command
 from django.core.management.base import CommandError
 from django.test import Client, SimpleTestCase, TestCase
@@ -17,7 +16,7 @@ from campaigns.management.commands.provision_sandwichera import build_schema
 from campaigns.models import Campaign, Domain, Prize, Submission, Theme
 from campaigns.schema_validator import validate_form_schema
 from campaigns.tests.test_principe_campaign import (
-    TEST_HOST, _IsolatedRootsMixin, _open_the_window, _png_bytes,
+    TEST_HOST, _IsolatedRootsMixin, _open_the_window,
 )
 
 VOS, TU = "sandwichera-osito-vos", "sandwichera-osito-tu"
@@ -32,23 +31,19 @@ def _provision(**options):
 
 
 class SchemaTests(SimpleTestCase):
-    def test_schemas_are_valid(self):
-        for wording in ("vos", "tu"):
-            self.assertEqual(validate_form_schema(build_schema(wording)), [])
+    def test_schema_is_valid(self):
+        self.assertEqual(validate_form_schema(build_schema()), [])
 
-    def test_fields_match_the_artwork(self):
-        labels = ["Nombre", "Apellidos", "Cédula", "Teléfono", "Correo electrónico",
-                  "Lugar donde compraste el producto"]
-        photo = {"vos": "Subí aquí una foto de tu factura de compra",
-                 "tu": "Sube aquí una foto de tu factura de compra"}
-        for wording in photo:
-            fields = build_schema(wording)["fields"]
-            self.assertEqual([f["label"] for f in fields[:7]], labels + [photo[wording]])
-            self.assertEqual(
-                [f["key"] for f in fields],
-                ["first_name", "last_name", "cedula", "phone", "email",
-                 "purchase_place", "image_1", "consent"])
-            self.assertTrue(all(f["required"] for f in fields))
+    def test_fields_are_the_artworks_without_the_receipt_photo(self):
+        fields = build_schema()["fields"]
+        self.assertEqual(
+            [(f["key"], f["label"]) for f in fields[:6]],
+            [("first_name", "Nombre"), ("last_name", "Apellidos"),
+             ("cedula", "Cédula"), ("phone", "Teléfono"),
+             ("email", "Correo electrónico"),
+             ("purchase_place", "Lugar donde compraste el producto")])
+        self.assertEqual([f["key"] for f in fields[6:]], ["consent"])
+        self.assertTrue(all(f["required"] for f in fields))
 
 
 class ProvisionTests(_IsolatedRootsMixin, TestCase):
@@ -67,7 +62,7 @@ class ProvisionTests(_IsolatedRootsMixin, TestCase):
                 (True, True, False))
             self.assertEqual(c.start_date, datetime(2026, 12, 19, 0, 0, tzinfo=CR))
             self.assertEqual(c.end_date, datetime(2027, 3, 31, 23, 59, tzinfo=CR))
-            self.assertEqual(c.form_schema, build_schema(wording))
+            self.assertEqual(c.form_schema, build_schema())
             prize = c.prizes.get()
             self.assertEqual((prize.name, prize.quantity), ("Sandwichera de Osito", 800))
         self.assertTrue((Theme.objects.get(slug="sandwichera-osito").directory
@@ -147,6 +142,12 @@ class PageTests(_SiteTestCase, TestCase):
             self.assertNotIn("submission_code_input", html)
             self.assertNotRegex(html, r'name="[^"]*codigo')
 
+    def test_form_does_not_ask_for_a_receipt(self):
+        for slug in (VOS, TU):
+            html = self._html(slug).lower()
+            self.assertNotIn("factura", html)
+            self.assertNotIn('type="file"', html)
+
     def test_wordings_do_not_mix(self):
         paths = ["", "success/"] + [f"{p}/" for p in PAGES]
         for path in paths:
@@ -197,7 +198,6 @@ class EntryTests(_SiteTestCase, TestCase):
             "first_name": "Ana", "last_name": "Rodríguez", "cedula": "1-2345-6789",
             "phone": "88887777", "email": "ana@example.com",
             "purchase_place": "Automercado", "consent": "on",
-            "image_1": SimpleUploadedFile("f.png", _png_bytes(), "image/png"),
         }
 
     def test_valid_entry_is_saved(self):
@@ -208,7 +208,6 @@ class EntryTests(_SiteTestCase, TestCase):
             entry = Submission.objects.get(campaign__slug=slug)
             self.assertEqual(entry.extra_data["cedula"], "1-2345-6789")
             self.assertEqual(entry.extra_data["purchase_place"], "Automercado")
-            self.assertTrue(entry.image_1)
 
     def test_one_person_can_enter_again(self):
         for _ in range(2):
@@ -224,13 +223,6 @@ class EntryTests(_SiteTestCase, TestCase):
             self.assertRegex(response.content.decode(),
                              rf'data-err-for="{field}">\s*[^<\s]')
         self.assertEqual(Submission.objects.count(), 0)
-
-    def test_unreadable_photo_is_rejected_with_a_message(self):
-        data = self._payload()
-        data["image_1"] = SimpleUploadedFile("f.heic", b"not an image", "image/heic")
-        html = self.client.post(f"/submit/{VOS}/", data).content.decode()
-        self.assertEqual(Submission.objects.count(), 0)
-        self.assertRegex(html, r'data-err-for="image_1">\s*[^<\s]')
 
 
 class AssetTests(_SiteTestCase, TestCase):

@@ -1,6 +1,9 @@
 # Bimbo "Sandwichera de Osito": campaign and weekly 800-winner draw
 
-Date: 2026-12-23. Status: awaiting approval.
+Date: 2026-12-23. Status: approved and built.
+
+**Change after approval (2026-12-23):** the client dropped the factura photo.
+The form has no upload, so the photo parts below no longer apply.
 
 ## Intent
 
