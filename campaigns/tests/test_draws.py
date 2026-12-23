@@ -3,15 +3,22 @@
 Spec: docs/superpowers/specs/2026-12-23-sandwichera-osito-design.md
 """
 
+import json
+import time
 from datetime import date, datetime
 from zoneinfo import ZoneInfo
 
+from django.contrib.auth import get_user_model
 from django.core.exceptions import ValidationError
 from django.test import SimpleTestCase, TestCase
+from django.urls import reverse
+from django.utils import timezone
 
 from campaigns.draws import (
     eligible_entries, filter_pool, last_completed_week, person_groups, person_key,
+    pick_winners,
 )
+from campaigns.utils import conduct_raffle, verify_raffle_audit
 from campaigns.models import Prize, Raffle, RaffleWinner, Submission
 from campaigns.tests.test_raffle_audit import _campaign, _submission
 
@@ -142,3 +149,158 @@ class EligibleEntriesTests(TestCase):
     def test_no_limit_keeps_everyone(self):
         self.assertEqual(self._eligible("none", WEEK_1),
                          [self.winner, self.again, self.other])
+
+
+class PickWinnersTests(SimpleTestCase):
+    def test_more_entries_still_improve_the_odds(self):
+        ids = list(range(1, 11))
+        groups = [1] * 9 + [10]  # one person with 9 entries, another with 1
+        wins = sum(
+            pick_winners(ids, groups, [(7, 1)], f"seed-{n}")[0][1] != 10
+            for n in range(300))
+        self.assertGreater(wins, 240)
+
+    def test_person_cannot_win_two_different_prizes(self):
+        winners = pick_winners([1, 2, 3, 4], [1, 1, 1, 4], [(7, 1), (8, 1)], "s")
+        self.assertEqual([(prize, pos) for prize, _, pos in winners], [(7, 1), (8, 1)])
+        self.assertEqual({1 if sub < 4 else 4 for _, sub, _ in winners}, {1, 4})
+
+
+class LimitedDrawTests(TestCase):
+    def setUp(self):
+        self.campaign = _set(_campaign(), win_limit="promo")
+        self.prize = Prize.objects.create(
+            campaign=self.campaign, name="Sandwichera", quantity=800)
+
+    def _draw(self, quantity, **kwargs):
+        return conduct_raffle(self.campaign, [(self.prize, quantity)],
+                              self.campaign.submissions.all(), **kwargs)
+
+    def test_one_person_with_many_entries_wins_once(self):
+        for _ in range(50):
+            _entry(self.campaign, "1-1")
+        for n in range(2, 6):
+            _entry(self.campaign, f"{n}-{n}")
+        raffle = self._draw(5)
+        keys = [person_key(w.submission)
+                for w in raffle.winners.select_related("submission")]
+        self.assertEqual((len(keys), len(set(keys))), (5, 5))
+        self.assertEqual(raffle.algorithm_version, "1.1")
+        self.assertEqual(verify_raffle_audit(raffle), {"status": "ok"})
+
+    def test_audit_survives_a_later_cedula_edit(self):
+        entries = [_entry(self.campaign, c) for c in ("1", "1", "1", "2", "3")]
+        raffle = self._draw(3)
+        for n, entry in enumerate(entries):
+            entry.extra_data = {"cedula": f"edited-{n}"}
+            entry.save()
+        self.assertEqual(verify_raffle_audit(raffle), {"status": "ok"})
+
+    def test_audit_catches_a_swapped_winner(self):
+        for n in range(20):
+            _entry(self.campaign, f"{n}-{n}")
+        raffle = self._draw(3)
+        won = set(raffle.winners.values_list("submission_id", flat=True))
+        outsider = self.campaign.submissions.exclude(id__in=won).first()
+        raffle.winners.filter(position=1).update(submission=outsider)
+        self.assertEqual(verify_raffle_audit(raffle)["status"], "mismatch")
+
+    def test_no_limit_campaign_still_uses_version_1_0(self):
+        _set(self.campaign, win_limit="none")
+        ids = [_entry(self.campaign, "1-1").id for _ in range(30)]
+        raffle = self._draw(5, seed="ab" * 16)
+        self.assertEqual((raffle.algorithm_version, raffle.person_groups), ("1.0", []))
+        # Positions recorded from the 1.0 algorithm before 1.1 was added.
+        self.assertEqual(
+            list(raffle.winners.order_by("position").values_list("submission_id", flat=True)),
+            [ids[n - 1] for n in (13, 11, 25, 14, 8)])
+
+    def test_800_winners_from_20000_entries(self):
+        Submission.objects.bulk_create([
+            Submission(campaign=self.campaign, first_name="N", last_name=str(n),
+                       email=f"{n}@x.test", extra_data={"cedula": str(n % 9000)})
+            for n in range(20000)], batch_size=1000)
+        started = time.monotonic()
+        raffle = self._draw(800)
+        result = verify_raffle_audit(raffle)
+        elapsed = time.monotonic() - started
+        self.assertEqual(raffle.winners.count(), 800)
+        self.assertEqual(result, {"status": "ok"})
+        self.assertLess(elapsed, 15)  # gunicorn gives up at 30 s
+
+
+class DrawPageTests(TestCase):
+    def setUp(self):
+        self.boss = get_user_model().objects.create_superuser("boss", password="pw")
+        self.client.force_login(self.boss)
+        self.campaign = _set(_campaign(), win_limit="promo",
+                             time_zone="America/Costa_Rica")
+        self.prize = Prize.objects.create(
+            campaign=self.campaign, name="Sandwichera", quantity=800)
+        for cedula in ("1-1", "11", "2-2"):
+            _entry(self.campaign, cedula, at=datetime(2027, 1, 8, 23, 0, tzinfo=CR))
+        _entry(self.campaign, "3-3", at=datetime(2027, 1, 9, 0, 0, tzinfo=CR))
+
+    def _post(self, quantity=800):
+        return self.client.post(reverse("raffle", args=[self.campaign.id]), {
+            "date_from": "2027-01-02", "date_to": "2027-01-08", "consume_pool": "on",
+            f"prize_qty_{self.prize.id}": quantity,
+        }, follow=True)
+
+    def _count(self, **params):
+        return self.client.get(
+            reverse("ajax_filter_count", args=[self.campaign.id]),
+            {"date_from": "2027-01-02", "date_to": "2027-01-08", **params}).json()
+
+    def _messages(self, response):
+        return [str(m) for m in response.context["messages"]]
+
+    def test_shortfall_awards_everyone_and_warns(self):
+        response = self._post(800)
+        self.assertEqual(self.campaign.raffles.get().winners.count(), 2)
+        self.assertIn(
+            "Se pidieron 800 ganadores, pero solo había 2 personas elegibles.",
+            self._messages(response))
+
+    def test_no_warning_when_every_prize_is_awarded(self):
+        self.assertFalse([m for m in self._messages(self._post(2)) if "Se pidieron" in m])
+
+    def test_posting_the_same_draw_twice_creates_one_raffle(self):
+        self._post(1)
+        response = self._post(1)
+        self.assertEqual(self.campaign.raffles.count(), 1)
+        self.assertIn("No participants match the selected filters.",
+                      self._messages(response))
+
+    def test_no_raffle_when_everyone_left_already_won(self):
+        self._post(2)
+        Submission.objects.update(participated_at=None)
+        self._post(2)
+        self.assertEqual(self.campaign.raffles.count(), 1)
+
+    def test_live_count_matches_drawn_pool(self):
+        self.assertEqual(self._count(), {"count": 3, "people": 2})
+        self._post(1)
+        self.assertEqual(self.campaign.raffles.get().total_participants, 3)
+
+    def test_live_count_leaves_out_earlier_winners(self):
+        self._post(2)
+        self.assertEqual(self._count(include_already_participated="on"),
+                         {"count": 0, "people": 0})
+
+    def test_live_count_ignores_a_half_typed_date(self):
+        self.assertEqual(self._count(date_from="2027-13-45")["count"], 3)
+
+    def test_page_offers_last_week_dates(self):
+        start, end = last_completed_week(timezone.now(), CR)
+        page = self.client.get(reverse("raffle", args=[self.campaign.id]))
+        self.assertContains(page, f'data-week-from="{start.isoformat()}"')
+        self.assertContains(page, f'data-week-to="{end.isoformat()}"')
+
+    def test_audit_download_lets_others_reproduce_the_draw(self):
+        self._post(2)
+        raffle = self.campaign.raffles.get()
+        data = json.loads(self.client.get(
+            reverse("raffle_audit_json", args=[raffle.id])).content)
+        self.assertEqual(data["person_groups"], raffle.person_groups)
+        self.assertEqual(len(data["person_groups"]), 3)

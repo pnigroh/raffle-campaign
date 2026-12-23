@@ -56,7 +56,10 @@
             <div id="poolCount" style="font-size:2.5rem; font-weight:800; color:#4f8ef7; line-height:1;">
               {{ total_submissions }}
             </div>
-            <div style="color:rgba(255,255,255,0.5); font-size:0.8rem; margin-top:0.25rem;">{% trans "participantes coinciden con los filtros" %}</div>
+            <div style="color:rgba(255,255,255,0.5); font-size:0.8rem; margin-top:0.25rem;">{% trans "participaciones coinciden con los filtros" %}</div>
+            <div style="color:rgba(255,255,255,0.75); font-size:0.85rem; margin-top:0.25rem;">
+              <span id="peopleCount">–</span> {% trans "personas distintas" %}
+            </div>
           </div>
 
           <!-- State Filter -->
@@ -83,6 +86,13 @@
           </div>
 
           <!-- Date Filters -->
+          <button type="button" id="lastWeekBtn" class="btn btn-outline-primary w-100 mb-3"
+                  data-week-from="{{ week_from|date:'Y-m-d' }}" data-week-to="{{ week_to|date:'Y-m-d' }}">
+            <i class="bi bi-calendar-week me-1"></i>{% trans "Última semana" %}
+            <span class="d-block" style="font-size:0.8rem;">
+              {{ week_from|date:"d/m/Y" }} 0:00 – {{ week_to|date:"d/m/Y" }} 23:59 ({{ campaign.time_zone }})
+            </span>
+          </button>
           <div class="row g-2 mb-3">
             <div class="col-6">
               <label class="form-label">{% trans "Enviado desde" %}</label>
@@ -286,6 +296,7 @@
       .then(data => {
         poolCountEl.textContent = data.count;
         summaryPoolEl.textContent = data.count;
+        document.getElementById('peopleCount').textContent = data.people;
         poolCountEl.style.opacity = '1';
       })
       .catch(() => {
@@ -331,6 +342,20 @@
   prizeQtyInputs.forEach(inp => {
     inp.addEventListener('input', updateTotalWinners);
     inp.addEventListener('change', updateTotalWinners);
+  });
+
+  // Last full Saturday-to-Friday week, with every prize at its full quantity
+  document.getElementById('lastWeekBtn').addEventListener('click', function () {
+    document.getElementById('id_date_from').value = this.dataset.weekFrom;
+    document.getElementById('id_date_to').value = this.dataset.weekTo;
+    prizeQtyInputs.forEach(inp => { inp.value = inp.max; });
+    fetchCount();
+    updateTotalWinners();
+  });
+
+  // One click, one draw
+  document.getElementById('raffleForm').addEventListener('submit', () => {
+    document.getElementById('runRaffleBtn').disabled = true;
   });
 
   // Confirm before submit

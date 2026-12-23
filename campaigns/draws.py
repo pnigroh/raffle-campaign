@@ -4,6 +4,7 @@ The draw page and its live participant count both build their pool here, so the
 number an operator sees is the pool that gets drawn.
 """
 
+import random
 from datetime import datetime, time, timedelta
 
 from django.db.models import Q
@@ -88,3 +89,29 @@ def eligible_entries(campaign, qs, date_from, date_to):
         return entries
     won = _earlier_winner_keys(campaign, date_from, date_to)
     return [entry for entry in entries if person_key(entry) not in won]
+
+
+def pick_winners(pool_ids, groups, quantities, seed):
+    """Shuffle the pool and hand out prizes in order, one per person.
+
+    ``groups[i]`` identifies the person behind ``pool_ids[i]``; passing the pool
+    itself makes every entry its own person. ``quantities`` is a list of
+    (prize_id, quantity). Returns (prize_id, submission_id, position) tuples.
+
+    Published draws are re-verified by replaying this function, so any change
+    to its results needs a new ``algorithm_version``.
+    """
+    person_of = dict(zip(pool_ids, groups))
+    order = list(pool_ids)
+    random.Random(seed).shuffle(order)
+
+    winners, won = [], set()
+    remaining = iter(order)
+    for prize_id, quantity in quantities:
+        for position in range(1, quantity + 1):
+            entry = next((e for e in remaining if person_of[e] not in won), None)
+            if entry is None:
+                return winners
+            won.add(person_of[entry])
+            winners.append((prize_id, entry, position))
+    return winners

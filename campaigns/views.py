@@ -4,6 +4,7 @@ from django.contrib.auth import views as auth_views
 from django.contrib import messages
 from django.core.exceptions import PermissionDenied
 from django.utils import timezone
+from django.utils.dateparse import parse_date
 from django.views.decorators.http import require_POST
 from django.db.models import Count, Q, Max
 from django.http import JsonResponse, HttpResponseRedirect
@@ -13,7 +14,8 @@ import json
 from .models import Campaign, Prize, Submission, SubmissionCode, Raffle, RaffleWinner, Theme
 from .forms import RaffleSegmentForm, CodeImportForm, PrizeForm
 from .dynamic_forms import build_form_class, save_submission
-from .utils import import_codes_from_csv, conduct_raffle, export_winners_csv, export_submissions_csv
+from .draws import eligible_entries, filter_pool, last_completed_week, person_key
+from .utils import EmptyPool, import_codes_from_csv, conduct_raffle, export_winners_csv, export_submissions_csv
 
 
 def _campaigns_for(user):
@@ -334,38 +336,22 @@ def raffle_view(request, campaign_id):
 
     # Only valid submissions are eligible for raffles
     submissions = campaign.submissions.filter(is_valid=True)
+    week_from, week_to = last_completed_week(timezone.now(), campaign.tzinfo)
 
     if request.method == 'POST' and segment_form.is_valid():
-        state = segment_form.cleaned_data.get('state')
-        county = segment_form.cleaned_data.get('county')
-        date_from = segment_form.cleaned_data.get('date_from')
-        date_to = segment_form.cleaned_data.get('date_to')
-
-        filtered_submissions = campaign.submissions.filter(is_valid=True)
-        if state:
-            filtered_submissions = filtered_submissions.filter(state=state)
-        if county:
-            filtered_submissions = filtered_submissions.filter(county__icontains=county)
-        if date_from:
-            filtered_submissions = filtered_submissions.filter(submitted_at__date__gte=date_from)
-        if date_to:
-            filtered_submissions = filtered_submissions.filter(submitted_at__date__lte=date_to)
-        search = segment_form.cleaned_data.get('search', '').strip()
-        if search:
-            filtered_submissions = filtered_submissions.filter(
-                Q(first_name__icontains=search)
-                | Q(last_name__icontains=search)
-                | Q(email__icontains=search)
-                | Q(phone__icontains=search)
-            )
-        store = segment_form.cleaned_data.get('store')
-        if store:
-            filtered_submissions = filtered_submissions.filter(store=store)
-        include_already_participated = segment_form.cleaned_data.get(
-            'include_already_participated', False
+        filters = segment_form.cleaned_data
+        store = filters.get('store')
+        include_already_participated = filters.get('include_already_participated', False)
+        pool = filter_pool(
+            campaign,
+            state=filters.get('state'),
+            county=filters.get('county'),
+            date_from=filters.get('date_from'),
+            date_to=filters.get('date_to'),
+            search=filters.get('search', '').strip(),
+            store_id=store.id if store else None,
+            include_already_participated=include_already_participated,
         )
-        if not include_already_participated:
-            filtered_submissions = filtered_submissions.filter(participated_at__isnull=True)
 
         prizes_with_quantities = []
         for prize in prizes:
@@ -379,33 +365,34 @@ def raffle_view(request, campaign_id):
 
         if not prizes_with_quantities:
             messages.error(request, 'Please select at least one prize with a quantity greater than 0.')
-        elif filtered_submissions.count() == 0:
-            messages.error(request, 'No participants match the selected filters.')
         else:
-            total_winners_needed = sum(q for _, q in prizes_with_quantities)
-            if total_winners_needed > filtered_submissions.count():
-                messages.warning(
-                    request,
-                    f'Requested {total_winners_needed} winners but only {filtered_submissions.count()} '
-                    f'participants in pool. Some prizes may have fewer winners.'
-                )
-
-            consume_pool = segment_form.cleaned_data.get('consume_pool', True)
-            segment_data = dict(segment_form.cleaned_data)
+            requested = sum(q for _, q in prizes_with_quantities)
+            segment_data = dict(filters)
             # Persist the store id (FK object isn't JSON-serializable downstream)
             segment_data['store_id'] = store.id if store else None
-            segment_data.pop('store', None)  # drop the unserializable Store object
-            raffle = conduct_raffle(
-                campaign=campaign,
-                prizes_with_quantities=prizes_with_quantities,
-                submission_qs=filtered_submissions,
-                conducted_by=request.user,
-                segment_data=segment_data,
-                consume_pool=consume_pool,
-                excluded_already_participated=not include_already_participated,
-            )
-            messages.success(request, f'Raffle conducted successfully! {raffle.winners.count()} winners selected.')
-            return redirect('raffle_results', raffle_id=raffle.id)
+            segment_data.pop('store', None)
+            try:
+                raffle = conduct_raffle(
+                    campaign=campaign,
+                    prizes_with_quantities=prizes_with_quantities,
+                    submission_qs=pool,
+                    conducted_by=request.user,
+                    segment_data=segment_data,
+                    consume_pool=filters.get('consume_pool', True),
+                    excluded_already_participated=not include_already_participated,
+                )
+            except EmptyPool:
+                messages.error(request, 'No participants match the selected filters.')
+            else:
+                drawn = raffle.winners.count()
+                if drawn < requested:
+                    messages.warning(
+                        request,
+                        f'Se pidieron {requested} ganadores, pero solo había '
+                        f'{drawn} personas elegibles.'
+                    )
+                messages.success(request, f'Raffle conducted successfully! {drawn} winners selected.')
+                return redirect('raffle_results', raffle_id=raffle.id)
 
     states = campaign.submissions.values_list('state', flat=True).distinct().order_by('state')
 
@@ -414,6 +401,8 @@ def raffle_view(request, campaign_id):
         'prizes': prizes,
         'segment_form': segment_form,
         'total_submissions': submissions.count(),
+        'week_from': week_from,
+        'week_to': week_to,
         'states': states,
     })
 
@@ -483,41 +472,35 @@ def import_codes_view(request, campaign_id):
 def ajax_filter_count(request, campaign_id):
     """AJAX endpoint to get submission count for given filters.
 
-    Mirrors the filtering applied by raffle_view so the live count preview
-    accurately predicts the pool size for the next draw.
+    Builds the pool exactly as raffle_view does, win limit included, so the
+    preview matches the next draw.
     """
     campaign = _get_managed_campaign_or_403(request.user, campaign_id)
 
-    state = request.GET.get('state', '')
-    county = request.GET.get('county', '')
-    date_from = request.GET.get('date_from', '')
-    date_to = request.GET.get('date_to', '')
-    search = request.GET.get('search', '').strip()
-    store_id = request.GET.get('store', '')
-    include_already_participated = request.GET.get('include_already_participated') == 'on'
+    def day(name):
+        try:
+            return parse_date(request.GET.get(name, ''))
+        except ValueError:  # well-formed but impossible, e.g. mid-typing
+            return None
 
-    qs = campaign.submissions.filter(is_valid=True)
-    if state:
-        qs = qs.filter(state=state)
-    if county:
-        qs = qs.filter(county__icontains=county)
-    if date_from:
-        qs = qs.filter(submitted_at__date__gte=date_from)
-    if date_to:
-        qs = qs.filter(submitted_at__date__lte=date_to)
-    if search:
-        qs = qs.filter(
-            Q(first_name__icontains=search)
-            | Q(last_name__icontains=search)
-            | Q(email__icontains=search)
-            | Q(phone__icontains=search)
-        )
-    if store_id:
-        qs = qs.filter(store_id=store_id)
-    if not include_already_participated:
-        qs = qs.filter(participated_at__isnull=True)
+    date_from, date_to = day('date_from'), day('date_to')
+    pool = filter_pool(
+        campaign,
+        state=request.GET.get('state', ''),
+        county=request.GET.get('county', ''),
+        date_from=date_from,
+        date_to=date_to,
+        search=request.GET.get('search', '').strip(),
+        store_id=request.GET.get('store', ''),
+        include_already_participated=request.GET.get('include_already_participated') == 'on',
+    )
+    entries = eligible_entries(
+        campaign, pool.only('id', 'extra_data'), date_from, date_to)
 
-    return JsonResponse({'count': qs.count()})
+    return JsonResponse({
+        'count': len(entries),
+        'people': len({person_key(entry) for entry in entries}),
+    })
 
 
 @login_required
@@ -718,6 +701,7 @@ def raffle_audit_json(request, raffle_id):
         'algorithm_version': raffle.algorithm_version,
         'seed': raffle.seed,
         'participant_pool_snapshot': list(raffle.participant_pool_snapshot),
+        'person_groups': list(raffle.person_groups),
         'prize_quantities': list(raffle.prize_quantities),
         'segment_state': raffle.segment_state,
         'segment_county': raffle.segment_county,

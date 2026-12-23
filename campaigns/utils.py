@@ -1,11 +1,11 @@
 import csv
 import io
 import json
-import random
 import secrets
+from django.db import transaction
 from django.http import HttpResponse
-from django.utils import timezone
-from .models import SubmissionCode, Submission, RaffleWinner
+from .draws import eligible_entries, person_groups, pick_winners
+from .models import Campaign, SubmissionCode, Submission, Raffle, RaffleWinner
 
 
 def import_codes_from_csv(campaign, file, skip_duplicates=True):
@@ -54,6 +54,11 @@ def import_codes_from_csv(campaign, file, skip_duplicates=True):
     return created, skipped, errors
 
 
+class EmptyPool(Exception):
+    """Nobody is eligible, so there is nothing to draw."""
+
+
+@transaction.atomic
 def conduct_raffle(campaign, prizes_with_quantities, submission_qs,
                    conducted_by=None, segment_data=None,
                    seed=None, consume_pool=True,
@@ -68,21 +73,29 @@ def conduct_raffle(campaign, prizes_with_quantities, submission_qs,
     excluded_already_participated: stored on the Raffle to record what filter was applied
         upstream (the filter itself is applied by the view, not here).
 
-    Returns: Raffle object with winners attached.
-    """
-    from .models import Raffle, RaffleWinner, Submission
+    If the campaign has a win limit, people are matched by cédula: each wins at
+    most once here, and earlier winners are left out of the pool.
 
+    Returns: Raffle object with winners attached. Raises EmptyPool if nobody is
+    eligible.
+    """
     segment_data = segment_data or {}
 
     if seed is None:
         seed = secrets.token_hex(16)
-    rng = random.Random(seed)
 
-    # Canonical order: order_by('id') so the snapshot is deterministic
-    # regardless of the QuerySet's default ordering.
-    pool = list(submission_qs.order_by('id'))
+    # Hold the campaign while reading the pool, so two draws submitted at once
+    # cannot both pick from the same entries.
+    campaign = Campaign.objects.select_for_update().get(pk=campaign.pk)
+    limited = campaign.win_limit != Campaign.WinLimit.NONE
+
+    # In ID order, so the snapshot is the same whatever the QuerySet's ordering.
+    pool = eligible_entries(campaign, submission_qs,
+                            segment_data.get('date_from'), segment_data.get('date_to'))
+    if not pool:
+        raise EmptyPool
     snapshot = [s.id for s in pool]
-    rng.shuffle(pool)
+    groups = person_groups(pool) if limited else []
 
     raffle = Raffle.objects.create(
         campaign=campaign,
@@ -95,8 +108,9 @@ def conduct_raffle(campaign, prizes_with_quantities, submission_qs,
         total_participants=len(pool),
         seed=seed,
         algorithm='python.random.shuffle',
-        algorithm_version='1.0',
+        algorithm_version='1.1' if limited else '1.0',
         participant_pool_snapshot=snapshot,
+        person_groups=groups,
         prize_quantities=[
             {'prize_id': p.id, 'prize_name': p.name, 'quantity': q}
             for p, q in prizes_with_quantities
@@ -107,24 +121,15 @@ def conduct_raffle(campaign, prizes_with_quantities, submission_qs,
         filter_store_id=segment_data.get('store_id'),
     )
 
-    used_submissions = set()
-    for prize, quantity in prizes_with_quantities:
-        count = 0
-        for submission in pool:
-            if submission.id in used_submissions:
-                continue
-            if count >= quantity:
-                break
-            RaffleWinner.objects.create(
-                raffle=raffle,
-                submission=submission,
-                prize=prize,
-                position=count + 1,
-            )
-            used_submissions.add(submission.id)
-            count += 1
+    RaffleWinner.objects.bulk_create(
+        RaffleWinner(raffle=raffle, prize_id=prize_id, submission_id=entry_id,
+                     position=position)
+        for prize_id, entry_id, position in pick_winners(
+            snapshot, groups or snapshot,
+            [(p.id, q) for p, q in prizes_with_quantities], seed)
+    )
 
-    if consume_pool and snapshot:
+    if consume_pool:
         Submission.objects.filter(id__in=snapshot).update(
             participated_at=raffle.conducted_at,
         )
@@ -192,7 +197,7 @@ def export_submissions_csv(campaign, submission_qs=None):
 def verify_raffle_audit(raffle):
     """Re-run the recorded raffle inputs and assert the winners reproduce.
 
-    Supports algorithm 'python.random.shuffle' v1.0 only. Other algorithm
+    Supports algorithm 'python.random.shuffle' v1.0 and v1.1 (one win per person). Other algorithm
     + version pairs return {'status': 'unverifiable'}.
 
     Returns a dict:
@@ -203,47 +208,33 @@ def verify_raffle_audit(raffle):
 
     Does NOT mutate any data.
     """
-    from .models import Submission
-
     if not raffle.seed or not raffle.participant_pool_snapshot:
         return {'status': 'unverifiable',
                 'diff': {'reason': 'Raffle was conducted before audit logging was added.'}}
 
-    if raffle.algorithm != 'python.random.shuffle' or raffle.algorithm_version != '1.0':
+    if (raffle.algorithm != 'python.random.shuffle'
+            or raffle.algorithm_version not in ('1.0', '1.1')):
         return {'status': 'unverifiable',
                 'diff': {'reason': f"Algorithm {raffle.algorithm} v{raffle.algorithm_version} "
                                    "is not supported by this verifier."}}
 
     snapshot_ids = list(raffle.participant_pool_snapshot)
-    pool = list(Submission.objects.filter(id__in=snapshot_ids).order_by('id'))
-    if len(pool) != len(snapshot_ids):
-        existing_ids = {s.id for s in pool}
+    existing_ids = set(
+        Submission.objects.filter(id__in=snapshot_ids).values_list('id', flat=True))
+    if len(existing_ids) != len(snapshot_ids):
         missing = [sid for sid in snapshot_ids if sid not in existing_ids]
         return {'status': 'unverifiable',
                 'diff': {'reason': f'{len(missing)} pool submissions are missing from the database.',
                          'missing_ids': missing}}
 
-    rng = random.Random(raffle.seed)
-    rng.shuffle(pool)
-
-    expected_winners = []
-    used = set()
-    for entry in raffle.prize_quantities:
-        prize_id = entry['prize_id']
-        quantity = entry['quantity']
-        count = 0
-        for submission in pool:
-            if submission.id in used:
-                continue
-            if count >= quantity:
-                break
-            expected_winners.append({
-                'prize_id': prize_id,
-                'submission_id': submission.id,
-                'position': count + 1,
-            })
-            used.add(submission.id)
-            count += 1
+    # Replays what was recorded at draw time; current cédulas play no part.
+    expected_winners = [
+        {'prize_id': prize_id, 'submission_id': entry_id, 'position': position}
+        for prize_id, entry_id, position in pick_winners(
+            snapshot_ids, raffle.person_groups or snapshot_ids,
+            [(e['prize_id'], e['quantity']) for e in raffle.prize_quantities],
+            raffle.seed)
+    ]
 
     actual_winners = [
         {'prize_id': w.prize_id, 'submission_id': w.submission_id, 'position': w.position}
