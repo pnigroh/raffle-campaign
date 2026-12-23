@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{{ campaign.display_title|default:campaign.name }}</title>
   <link rel="preload" href="{% theme_static 'fonts/Dosis.ttf' %}" as="font" type="font/ttf" crossorigin="anonymous">
+  <link rel="icon" type="image/svg+xml" href="{% theme_static 'img/paw.svg' %}">
   <link rel="stylesheet" href="{% theme_static 'css/theme.css' %}?v=1">
 </head>
 <body>
@@ -102,15 +103,51 @@
     });
   });
 
-  // --- Photo preview ---
+  // --- Photo: shrink it here, so a phone picture is not a 5 MB upload. ---
+  var MAX_EDGE = 1600, QUALITY = 0.82, GIVE_UP_MS = 8000;
   var photoReady = Promise.resolve();
   var input = form.querySelector("input[type=file]");
   var drop = input.closest("[data-upload-drop]");
-  input.addEventListener("change", function () {
-    var file = input.files[0], name = drop.querySelector("[data-upload-filename]");
+  var thumb = drop.querySelector("[data-upload-thumb]");
+  var label = drop.querySelector("[data-upload-filename]");
+
+  function shrink(file) {
+    return createImageBitmap(file, { imageOrientation: "from-image" }).then(function (photo) {
+      var scale = Math.min(1, MAX_EDGE / Math.max(photo.width, photo.height));
+      var canvas = document.createElement("canvas");
+      canvas.width = Math.round(photo.width * scale);
+      canvas.height = Math.round(photo.height * scale);
+      canvas.getContext("2d").drawImage(photo, 0, 0, canvas.width, canvas.height);
+      return new Promise(function (done) { canvas.toBlob(done, "image/jpeg", QUALITY); });
+    });
+  }
+  function preview(file) {
+    if (thumb.src) URL.revokeObjectURL(thumb.src);
+    thumb.hidden = true;
+    thumb.removeAttribute("src");
     drop.classList.toggle("has-file", !!file);
-    name.textContent = file ? file.name : "";
-    name.hidden = !file;
+    label.hidden = !file;
+    label.textContent = file ? file.name : "";
+    if (file) thumb.src = URL.createObjectURL(file);
+  }
+  thumb.addEventListener("load", function () { thumb.hidden = false; });
+
+  input.addEventListener("change", function () {
+    var original = input.files[0];
+    preview(original);
+    photoReady = Promise.resolve();
+    if (!original) return;
+    var gaveUp = new Promise(function (done) { setTimeout(done, GIVE_UP_MS); });
+    photoReady = Promise.race([Promise.resolve(original).then(shrink), gaveUp])
+      .then(function (small) {
+        // Another photo may have been chosen meanwhile.
+        if (!small || small.size >= original.size || input.files[0] !== original) return;
+        var files = new DataTransfer();
+        files.items.add(new File([small], original.name.replace(/\.[^.]*$/, "") + ".jpg",
+                                 { type: "image/jpeg" }));
+        input.files = files.files;
+      })
+      .catch(function () { /* Keep the original; the server decides. */ });
   });
 
   // --- Submit: once, and only after the photo is ready. ---

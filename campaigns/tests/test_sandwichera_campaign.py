@@ -3,6 +3,7 @@
 Spec: docs/superpowers/specs/2026-12-23-sandwichera-osito-design.md
 """
 
+import re
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
@@ -218,3 +219,26 @@ class EntryTests(_SiteTestCase, TestCase):
         html = self.client.post(f"/submit/{VOS}/", data).content.decode()
         self.assertEqual(Submission.objects.count(), 0)
         self.assertRegex(html, r'data-err-for="image_1">\s*[^<\s]')
+
+
+class AssetTests(_SiteTestCase, TestCase):
+    def _assets(self):
+        return Theme.objects.get(slug="sandwichera-osito").directory / "assets"
+
+    def test_every_referenced_asset_exists(self):
+        css = self._assets() / "css" / "theme.css"
+        used = {(css.parent / ref).resolve() for ref in
+                re.findall(r'url\("([^"#:]+)"\)', css.read_text(encoding="utf-8"))}
+        self.assertTrue(used)
+        for slug in (VOS, TU):
+            for path in ("", "success/", "ganadores/"):
+                refs = re.findall(r'/theme-assets/sandwichera-osito/([^"?]+)',
+                                  self._html(slug, path))
+                self.assertIn("css/theme.css", refs)
+                used |= {self._assets().resolve() / ref for ref in refs}
+        self.assertEqual([str(p) for p in used if not p.is_file()], [])
+
+    def test_image_weight_under_900_kb(self):
+        images = list((self._assets() / "img").iterdir())
+        self.assertGreaterEqual(len(images), 8)
+        self.assertLess(sum(p.stat().st_size for p in images), 900_000)
