@@ -19,7 +19,8 @@ week 800 winners are drawn at random from that week's entries.
 
 - **No package code**: no code field, no code list, no validation. Decided by
   the client; the physical package is the proof.
-- No public accounts, and no Mis Huellitas, Ganadores or Contacto pages.
+- No public accounts, and no real content yet for Mis Huellitas, Ganadores or
+  Contacto.
 - No automatic draw, and no substitutes.
 - No production deploy. That needs the dates, countries and domains below.
 
@@ -37,6 +38,8 @@ week 800 winners are drawn at random from that week's entries.
 
 - Entries are not checked. Winners show their package to claim.
 - 800 winners a week, from entries sent Saturday 0:00 to Friday 23:59.
+- Mis Huellitas, Ganadores and Contacto are visible now; the client supplies
+  their content later.
 - The limit on wins per person will be defined later; use a temporary one.
 
 ## Design
@@ -53,7 +56,10 @@ week 800 winners are drawn at random from that week's entries.
   checkbox, error messages, a closed notice and a thank-you page. The thank-you
   page tells people to keep their package, because they need it to claim.
 - The hero button scrolls to the form.
-- The three menu links are hidden until they have content.
+- The three menu links are shown as in the comp, on phones too. Each opens its
+  own page in the campaign's style with its title, "Próximamente" and a link
+  back to the form. Real content replaces that text later without changing the
+  menu or the addresses. The pages work whether or not the promo is open.
 - Typos fixed: "Correo eléctronico", "REGISTRAY".
 - Hero text about registering a code is kept as drawn, pending the open
   question below.
@@ -99,6 +105,8 @@ week 800 winners are drawn at random from that week's entries.
 - Each win limit; same cédula typed differently; fewer than 800 people.
 - Audit passes for new raffles and for ones made by the old algorithm.
 - An 800-winner draw from 20,000 entries finishes within the web timeout.
+- The three menu pages load for these campaigns and return 404 for campaigns
+  whose theme does not have them.
 - Page checked at phone and desktop widths against the comp, in both wordings,
   including a real photo upload.
 
@@ -112,6 +120,8 @@ week 800 winners are drawn at random from that week's entries.
 ## Needed before launch (does not block the build)
 
 - Countries, promo dates and web addresses.
+- Content for Mis Huellitas, Ganadores and Contacto. If Mis Huellitas needs
+  people to log in or collect something, that is a separate project.
 - The real win limit, matching the published terms.
 - Terms of use and privacy policy to link from the consent text.
 - What the hero should say, since it asks for a code the form does not take.
