@@ -113,10 +113,10 @@ class CampaignAdmin(ModelAdmin):
             'fields': ('name', 'domain', 'slug', 'theme', 'description', 'is_active'),
         }),
         ('Schedule', {
-            'fields': ('start_date', 'end_date'),
+            'fields': ('start_date', 'end_date', 'time_zone'),
         }),
         ('Submission rules', {
-            'fields': ('validate_submission_code', 'allow_multiple_submissions'),
+            'fields': ('validate_submission_code', 'allow_multiple_submissions', 'win_limit', 'wording'),
         }),
         ('Access', {
             'description': "Users listed here can manage this campaign and its submissions in the dashboard. Add them to the \"Campaign Managers\" group too so the right permissions apply.",
@@ -396,7 +396,7 @@ class RaffleAdmin(CampaignScopedAdminMixin, ModelAdmin):
     readonly_fields = [
         'conducted_at', 'total_participants',
         'seed', 'algorithm', 'algorithm_version',
-        'participant_pool_snapshot', 'prize_quantities',
+        'participant_pool_snapshot', 'person_groups', 'prize_quantities',
         'consumed_pool', 'excluded_already_participated',
         'filter_search', 'filter_store_id',
     ]
