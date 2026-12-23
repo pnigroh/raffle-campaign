@@ -1,0 +1,130 @@
+{% load theme_tags %}<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{ campaign.display_title|default:campaign.name }}</title>
+  <link rel="preload" href="{% theme_static 'fonts/Dosis.ttf' %}" as="font" type="font/ttf" crossorigin="anonymous">
+  <link rel="icon" type="image/svg+xml" href="{% theme_static 'img/paw.svg' %}">
+  <link rel="stylesheet" href="{% theme_static 'css/theme.css' %}?v=2">
+</head>
+<body>
+<section class="hero">
+  <header class="topbar">
+    <nav class="menu" aria-label="Menú">
+      <a href="{% url 'theme_page' campaign_slug=campaign.slug page='mis-huellitas' %}">Mis Huellitas</a>
+      <a href="{% url 'theme_page' campaign_slug=campaign.slug page='ganadores' %}">Ganadores</a>
+      <a href="{% url 'theme_page' campaign_slug=campaign.slug page='contacto' %}">Contacto</a>
+    </nav>
+    <a class="logo" href="{% url 'submission_form' campaign_slug=campaign.slug %}"><img src="{% theme_static 'img/logo_bimbo.svg' %}" alt="Bimbo" width="130" height="52"></a>
+  </header>
+  <div class="hero-body">
+    <img class="osito" src="{% theme_static 'img/osito.webp' %}" alt="Osito Bimbo con un Pan Blanco y su sandwichera" width="900" height="900">
+    <div class="hero-copy">
+      <h1 class="lockup">
+        <span class="lockup-line">¡{% if campaign.wording == 'tu' %}Participa{% else %}Participá{% endif %} por una</span>
+        <img src="{% theme_static 'img/headline.svg' %}?v=2" alt="Sandwichera de Osito!" width="455" height="56">
+      </h1>
+      <div class="panel">
+        <img class="sticker" src="{% if campaign.wording == 'tu' %}{% theme_static 'img/sticker_tu.svg' %}{% else %}{% theme_static 'img/sticker_vos.svg' %}{% endif %}" alt="Etiqueta de la promoción en el empaque de tu Pan Bimbo" width="200" height="150">
+        <p class="panel-copy">
+          <strong>{% if campaign.wording == 'tu' %}Busca y registra{% else %}Buscá y registrá{% endif %}</strong>
+          <span>el código de tu Pan Bimbo*</span>
+        </p>
+        <a class="btn" href="#registro">{% if campaign.wording == 'tu' %}Registra{% else %}Registrá{% endif %} tu código</a>
+      </div>
+    </div>
+  </div>
+  <p class="fineprint">*Aplican restricciones</p>
+</section>
+
+<main class="entry" id="registro">
+  {% if campaign_open %}
+    <form id="entryForm" method="post" action="#registro" novalidate>
+      {% csrf_token %}
+      {% load dynamic_form_tags %}
+      {% if form.non_field_errors %}<div class="notice">{{ form.non_field_errors }}</div>{% endif %}
+
+      {# The comp sets the consent text below the white card. #}
+      <div class="card">
+        {% for spec in form_fields %}{% if spec.key != 'consent' %}{% theme_partial spec=spec %}{% endif %}{% endfor %}
+      </div>
+      {% for spec in form_fields %}{% if spec.key == 'consent' %}{% theme_partial spec=spec %}{% endif %}{% endfor %}
+
+      <button class="btn btn-submit" type="submit" data-submit>Participar</button>
+      <p class="sending" role="status" data-sending></p>
+    </form>
+  {% else %}
+    <div class="notice">Esta promoción no está recibiendo participaciones en este momento.</div>
+  {% endif %}
+  <p class="lockup">
+      <span class="lockup-line">¡{% if campaign.wording == 'tu' %}Participa{% else %}Participá{% endif %} por una</span>
+      <img src="{% theme_static 'img/headline.svg' %}?v=2" alt="Sandwichera de Osito!" width="455" height="56">
+    </p>
+</main>
+
+<footer class="footer">Promoción válida del XX de XXXXXXX al XX de XXXXXXX.</footer>
+
+{% if campaign_open %}
+<script>
+(function () {
+  var MSG = {
+    required: "{% if campaign.wording == 'tu' %}Completa{% else %}Completá{% endif %} este campo.",
+    email: "{% if campaign.wording == 'tu' %}Revisa{% else %}Revisá{% endif %} tu correo electrónico.",
+    consent: "Necesitamos tu consentimiento para participar.",
+    sending: "Enviando tu participación…"
+  };
+  var EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+  var form = document.getElementById("entryForm");
+
+  // --- Validation: on blur, never mid-typing. The server has the last word. ---
+  function problem(el) {
+    if (!el.required) return "";
+    if (el.type === "checkbox") return el.checked ? "" : MSG.consent;
+    var value = el.value.trim();
+    if (!value) return MSG.required;
+    return el.type === "email" && !EMAIL.test(value) ? MSG.email : "";
+  }
+  function mark(el) {
+    var wrap = el.closest(".field, .consent"), message = problem(el);
+    wrap.classList.toggle("has-error", !!message);
+    wrap.querySelector(".err").textContent = message;
+    el.setAttribute("aria-invalid", message ? "true" : "false");
+    return message;
+  }
+  var fields = Array.from(form.querySelectorAll("input:not([type=hidden]), select, textarea"));
+  fields.forEach(function (el) {
+    el.addEventListener("blur", function () { mark(el); });
+    el.addEventListener("change", function () { mark(el); });
+    el.addEventListener("input", function () {
+      if (el.closest(".has-error")) mark(el);
+    });
+  });
+
+  // --- Submit once. ---
+  var sending = false;
+  form.addEventListener("submit", function (e) {
+    var bad = !sending && fields.filter(mark)[0];
+    if (sending || bad) e.preventDefault();
+    if (sending) return;
+    if (bad) {
+      bad.closest(".field, .consent").scrollIntoView({ block: "center" });
+      bad.focus({ preventScroll: true });
+      return;
+    }
+    sending = true;
+    form.querySelector("[data-submit]").disabled = true;
+    form.querySelector("[data-sending]").textContent = MSG.sending;
+  });
+  // Coming back with the browser's Back button must not leave the form locked.
+  window.addEventListener("pageshow", function (e) {
+    if (!e.persisted) return;
+    sending = false;
+    form.querySelector("[data-submit]").disabled = false;
+    form.querySelector("[data-sending]").textContent = "";
+  });
+})();
+</script>
+{% endif %}
+</body>
+</html>

@@ -14,6 +14,7 @@ urlpatterns = [
     path('submit/<slug:campaign_slug>/', views.submission_form, name='submission_form'),
     path('submit/<slug:campaign_slug>/success/', views.submission_success, name='submission_success'),
     path('submit/<slug:campaign_slug>/preview/<str:variant>/', views.submission_form_preview, name='submission_form_preview'),
+    path('submit/<slug:campaign_slug>/<slug:page>/', views.theme_page, name='theme_page'),
 
     # Short links (QR / sharing): /g[/] -> Guatemala, /h[/] -> Honduras.
     path('g', RedirectView.as_view(url=_GT_SUBMIT), name='shortlink_gt'),

@@ -1,5 +1,5 @@
 {% extends "campaigns/base.html" %}
-{% load i18n %}
+{% load i18n tz %}
 
 {% block title %}{% trans "Resultados del Sorteo" %} - {{ raffle.campaign.name }}{% endblock %}
 {% block topbar_title %}{% trans "Resultados del Sorteo" %}{% endblock %}
@@ -41,7 +41,7 @@
       </div>
       <div class="col-sm-6 col-lg-3">
         <div class="text-muted-sm mb-1">{% trans "Fecha del Sorteo" %}</div>
-        <div class="fw-semibold">{{ raffle.conducted_at|date:"d/m/Y H:i" }}</div>
+        <div class="fw-semibold">{{ raffle.conducted_at|timezone:campaign.tzinfo|date:"d/m/Y H:i" }}</div>
       </div>
       <div class="col-sm-6 col-lg-3">
         <div class="text-muted-sm mb-1">{% trans "Realizado por" %}</div>
@@ -174,7 +174,7 @@
               <span class="text-muted-sm">—</span>
             {% endif %}
           </td>
-          <td><span class="text-muted-sm">{{ winner.submission.submitted_at|date:"d/m/Y H:i" }}</span></td>
+          <td><span class="text-muted-sm">{{ winner.submission.submitted_at|timezone:campaign.tzinfo|date:"d/m/Y H:i" }}</span></td>
         </tr>
         {% endfor %}
       </tbody>

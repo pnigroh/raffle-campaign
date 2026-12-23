@@ -1,0 +1,34 @@
+{% load theme_tags %}<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>¡Gracias por participar! | {{ campaign.display_title }}</title>
+  <link rel="preload" href="{% theme_static 'fonts/Dosis.ttf' %}" as="font" type="font/ttf" crossorigin="anonymous">
+  <link rel="icon" type="image/svg+xml" href="{% theme_static 'img/paw.svg' %}">
+  <link rel="stylesheet" href="{% theme_static 'css/theme.css' %}?v=2">
+</head>
+<body>
+<div class="subpage">
+  <header class="topbar">
+    <nav class="menu" aria-label="Menú">
+      <a href="{% url 'theme_page' campaign_slug=campaign.slug page='mis-huellitas' %}">Mis Huellitas</a>
+      <a href="{% url 'theme_page' campaign_slug=campaign.slug page='ganadores' %}">Ganadores</a>
+      <a href="{% url 'theme_page' campaign_slug=campaign.slug page='contacto' %}">Contacto</a>
+    </nav>
+    <a class="logo" href="{% url 'submission_form' campaign_slug=campaign.slug %}"><img src="{% theme_static 'img/logo_bimbo.svg' %}" alt="Bimbo" width="130" height="52"></a>
+  </header>
+  <main class="message">
+    <img class="osito" src="{% theme_static 'img/osito.webp' %}" alt="" width="900" height="900">
+    <div class="card">
+      <h1>¡Gracias por participar!</h1>
+      <p>Tu participación quedó registrada.</p>
+      <p><strong>{% if campaign.wording == 'tu' %}Guarda el empaque de tu Pan Bimbo: lo vas a necesitar para reclamar tu premio si sales ganador.{% else %}Guardá el empaque de tu Pan Bimbo: lo vas a necesitar para reclamar tu premio si salís ganador.{% endif %}</strong></p>
+      <a class="btn" href="{% url 'submission_form' campaign_slug=campaign.slug %}">Participar de nuevo</a>
+    </div>
+  </main>
+</div>
+
+<footer class="footer">Promoción válida del XX de XXXXXXX al XX de XXXXXXX.</footer>
+</body>
+</html>

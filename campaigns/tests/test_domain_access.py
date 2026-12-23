@@ -335,6 +335,9 @@ class SlugChangeWarningTests(TestCase):
             "end_date_1": self.c.end_date.strftime("%H:%M:%S"),
             "validate_submission_code": "",
             "allow_multiple_submissions": "",
+            "time_zone": self.c.time_zone,
+            "win_limit": self.c.win_limit,
+            "wording": self.c.wording,
             # Inline management form for PrizeInline (prefix is "prizes")
             "prizes-TOTAL_FORMS": "0",
             "prizes-INITIAL_FORMS": "0",

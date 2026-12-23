@@ -1,6 +1,8 @@
 import shutil
 import uuid
+from zoneinfo import ZoneInfo
 
+from django.core.exceptions import ValidationError
 from django.db import models
 from django.contrib.auth.models import User
 from django.db.models.signals import post_delete
@@ -30,7 +32,23 @@ class Domain(models.Model):
         return self.hostname
 
 
+def validate_time_zone(value):
+    try:
+        ZoneInfo(value)
+    except (KeyError, ValueError, OSError):  # unknown name / malformed path
+        raise ValidationError(f"Unknown time zone: {value!r}")
+
+
 class Campaign(models.Model):
+    class WinLimit(models.TextChoices):
+        NONE = "none", "No limit"
+        WEEK = "week", "One win per person per week"
+        PROMO = "promo", "One win per person for the whole promo"
+
+    class Wording(models.TextChoices):
+        VOS = "vos", "Vos (participá, registrá)"
+        TU = "tu", "Tú (participa, registra)"
+
     name = models.CharField(max_length=200)
     domain = models.ForeignKey(
         Domain,
@@ -49,6 +67,18 @@ class Campaign(models.Model):
     allow_multiple_submissions = models.BooleanField(
         default=False,
         help_text="Allow the same email to submit multiple times."
+    )
+    time_zone = models.CharField(
+        max_length=64, default="UTC", validators=[validate_time_zone],
+        help_text="Time zone the draw dates are read in, e.g. America/Costa_Rica."
+    )
+    win_limit = models.CharField(
+        max_length=10, choices=WinLimit.choices, default=WinLimit.NONE,
+        help_text="How often one person can win. People are matched by cédula."
+    )
+    wording = models.CharField(
+        max_length=6, choices=Wording.choices, default=Wording.VOS,
+        help_text="Form of address used on the public page, for themes that support both."
     )
 
     # --- Per-campaign dashboard branding ---
@@ -85,6 +115,10 @@ class Campaign(models.Model):
 
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
+
+    @property
+    def tzinfo(self):
+        return ZoneInfo(self.time_zone)
 
     @property
     def brand_title(self):
@@ -308,6 +342,12 @@ class Raffle(models.Model):
         default=list, blank=True,
         help_text="List of {prize_id, prize_name, quantity} so the audit page is "
                   "readable even after a Prize is renamed or deleted."
+    )
+    person_groups = models.JSONField(
+        default=list, blank=True,
+        help_text="Aligned with participant_pool_snapshot: for each entry, the lowest "
+                  "entry ID in the pool that belongs to the same person. "
+                  "Empty when the draw had no win limit."
     )
     consumed_pool = models.BooleanField(
         default=True,
