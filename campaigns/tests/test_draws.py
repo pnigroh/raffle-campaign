@@ -3,6 +3,8 @@
 Spec: docs/superpowers/specs/2026-12-23-sandwichera-osito-design.md
 """
 
+import csv
+import io
 import json
 import time
 from datetime import date, datetime
@@ -18,7 +20,7 @@ from campaigns.draws import (
     eligible_entries, filter_pool, last_completed_week, person_groups, person_key,
     pick_winners,
 )
-from campaigns.utils import conduct_raffle, verify_raffle_audit
+from campaigns.utils import conduct_raffle, export_winners_csv, verify_raffle_audit
 from campaigns.models import Prize, Raffle, RaffleWinner, Submission
 from campaigns.tests.test_raffle_audit import _campaign, _submission
 
@@ -304,3 +306,52 @@ class DrawPageTests(TestCase):
             reverse("raffle_audit_json", args=[raffle.id])).content)
         self.assertEqual(data["person_groups"], raffle.person_groups)
         self.assertEqual(len(data["person_groups"]), 3)
+
+
+class WinnerListTests(TestCase):
+    def setUp(self):
+        # No win limit: each test may export several draws for one person.
+        self.campaign = _set(_campaign(), time_zone="America/Costa_Rica")
+        self.prize = Prize.objects.create(
+            campaign=self.campaign, name="Sandwichera", quantity=800)
+
+    def _export(self, **fields):
+        extra = {"cedula": "1-2345", "purchase_place": "Pulpería Ñandú"}
+        extra.update(fields.pop("extra_data", {}))
+        entry = _submission(self.campaign, extra_data=extra, **fields)
+        Submission.objects.filter(pk=entry.pk).update(
+            submitted_at=datetime(2027, 1, 9, 5, 59, tzinfo=UTC))
+        raffle = conduct_raffle(self.campaign, [(self.prize, 1)],
+                                self.campaign.submissions.filter(pk=entry.pk))
+        self.raw = export_winners_csv(raffle).content
+        header, row = csv.reader(io.StringIO(self.raw.decode("utf-8-sig")))
+        return entry, header, dict(zip(header, row))
+
+    def test_winner_list_has_claim_columns(self):
+        entry, header, row = self._export()
+        self.assertEqual(header, [
+            "Prize", "Position", "First Name", "Last Name", "Email", "Phone",
+            "State", "County", "Submission Code", "Submitted At",
+            "Cédula", "Lugar de compra", "Entry ID"])
+        self.assertEqual([row[c] for c in header[-3:]],
+                         ["1-2345", "Pulpería Ñandú", str(entry.id)])
+
+    def test_winner_list_time_is_local(self):
+        self.assertEqual(self._export()[2]["Submitted At"], "2027-01-08 23:59:00")
+
+    def test_formula_in_a_name_is_neutralised(self):
+        for text in ('=HYPERLINK("x")', "@SUM(1)", "\t=1", "+cmd|x", "-1+1|x", " =1+1"):
+            row = self._export(first_name=text, last_name="L", email="a@x.test")[2]
+            self.assertEqual(row["First Name"], "'" + text)
+
+    def test_formula_in_a_custom_field_is_neutralised(self):
+        row = self._export(extra_data={"cedula": "=1+1"})[2]
+        self.assertEqual(row["Cédula"], "'=1+1")
+
+    def test_phone_numbers_are_left_alone(self):
+        for phone in ("+506 8888-8888", "+50688888888"):
+            self.assertEqual(self._export(phone=phone, extra_data={"cedula": phone})[2]["Phone"], phone)
+
+    def test_file_opens_with_accents_in_excel(self):
+        self._export()
+        self.assertTrue(self.raw.startswith(b"\xef\xbb\xbf"))

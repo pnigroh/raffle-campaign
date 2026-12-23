@@ -1,6 +1,7 @@
 import csv
 import io
 import json
+import re
 import secrets
 from django.db import transaction
 from django.http import HttpResponse
@@ -137,21 +138,36 @@ def conduct_raffle(campaign, prizes_with_quantities, submission_qs,
     return raffle
 
 
+_PHONE_LIKE = re.compile(r"[+-][\d\s().-]+")
+
+
+def _plain_text(value):
+    """Stop a spreadsheet from running public input as a formula."""
+    text = str(value)
+    if text.lstrip().startswith(("=", "+", "-", "@")) and not _PHONE_LIKE.fullmatch(text):
+        return "'" + text
+    return text
+
+
 def export_winners_csv(raffle):
     """Generate a CSV HttpResponse of raffle winners."""
-    response = HttpResponse(content_type='text/csv')
+    # The BOM is what makes Excel read the accents correctly.
+    response = HttpResponse('\ufeff', content_type='text/csv; charset=utf-8')
     response['Content-Disposition'] = f'attachment; filename="winners_raffle_{raffle.id}.csv"'
 
     writer = csv.writer(response)
     writer.writerow([
         'Prize', 'Position', 'First Name', 'Last Name', 'Email',
-        'Phone', 'State', 'County', 'Submission Code', 'Submitted At'
+        'Phone', 'State', 'County', 'Submission Code', 'Submitted At',
+        'Cédula', 'Lugar de compra', 'Entry ID',
     ])
 
-    for winner in raffle.winners.select_related('submission', 'prize').order_by('prize__order', 'position'):
+    tz = raffle.campaign.tzinfo
+    for winner in raffle.winners.select_related('submission__submission_code', 'prize').order_by('prize__order', 'position'):
         sub = winner.submission
         code = sub.submission_code.code if sub.submission_code else ''
-        writer.writerow([
+        extra = sub.extra_data or {}
+        writer.writerow([_plain_text(value) for value in (
             winner.prize.name,
             winner.position,
             sub.first_name,
@@ -161,8 +177,11 @@ def export_winners_csv(raffle):
             sub.state,
             sub.county,
             code,
-            sub.submitted_at.strftime('%Y-%m-%d %H:%M:%S'),
-        ])
+            sub.submitted_at.astimezone(tz).strftime('%Y-%m-%d %H:%M:%S'),
+            extra.get('cedula', ''),
+            extra.get('purchase_place', ''),
+            sub.id,
+        )])
 
     return response
 
