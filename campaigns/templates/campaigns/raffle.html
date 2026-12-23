@@ -269,7 +269,14 @@
     debounceTimer = setTimeout(fn, delay);
   }
 
-  // Fetch participant count
+  // Fetch participant count. Only the latest request may update the page.
+  let countRequest;
+  function showCount(entries, people) {
+    poolCountEl.textContent = entries;
+    summaryPoolEl.textContent = entries;
+    document.getElementById('peopleCount').textContent = people;
+    poolCountEl.style.opacity = '1';
+  }
   function fetchCount() {
     const state = document.getElementById('id_state').value;
     const county = document.getElementById('id_county').value;
@@ -291,17 +298,12 @@
 
     poolCountEl.style.opacity = '0.5';
 
-    fetch(`${filterCountUrl}?${params.toString()}`)
-      .then(r => r.json())
-      .then(data => {
-        poolCountEl.textContent = data.count;
-        summaryPoolEl.textContent = data.count;
-        document.getElementById('peopleCount').textContent = data.people;
-        poolCountEl.style.opacity = '1';
-      })
-      .catch(() => {
-        poolCountEl.style.opacity = '1';
-      });
+    if (countRequest) countRequest.abort();
+    const request = countRequest = new AbortController();
+    fetch(`${filterCountUrl}?${params.toString()}`, { signal: request.signal })
+      .then(r => { if (!r.ok) throw new Error(r.status); return r.json(); })
+      .then(data => { if (request === countRequest) showCount(data.count, data.people); })
+      .catch(() => { if (request === countRequest) showCount('–', '–'); });
   }
 
   // Update total winners

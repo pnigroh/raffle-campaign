@@ -12,7 +12,9 @@ from zoneinfo import ZoneInfo
 
 from django.contrib.auth import get_user_model
 from django.core.exceptions import ValidationError
+from django.db import connection
 from django.test import SimpleTestCase, TestCase
+from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 from django.utils import timezone
 
@@ -352,6 +354,92 @@ class WinnerListTests(TestCase):
         for phone in ("+506 8888-8888", "+50688888888"):
             self.assertEqual(self._export(phone=phone, extra_data={"cedula": phone})[2]["Phone"], phone)
 
+    def test_dashed_phone_is_not_read_as_a_subtraction(self):
+        for phone in ("+506-8888-8888", "-1-1"):
+            self.assertEqual(self._export(phone=phone)[2]["Phone"], "'" + phone)
+
     def test_file_opens_with_accents_in_excel(self):
         self._export()
         self.assertTrue(self.raw.startswith(b"\xef\xbb\xbf"))
+
+
+class LargePoolTests(TestCase):
+    """The dashboard has to stay usable with thousands of entries a week."""
+
+    def setUp(self):
+        self.client.force_login(
+            get_user_model().objects.create_superuser("boss", password="pw"))
+        self.campaign = _set(_campaign(), win_limit="promo",
+                             time_zone="America/Costa_Rica")
+        self.prize = Prize.objects.create(
+            campaign=self.campaign, name="Sandwichera", quantity=800)
+
+    def _fill(self, count):
+        Submission.objects.bulk_create([
+            Submission(campaign=self.campaign, first_name="Ana", last_name=f"N{n}",
+                       email=f"{n}@x.test", state="SJ" if n % 2 else "HE",
+                       extra_data={"cedula": f"c{n}"})
+            for n in range(count)])
+
+    def test_live_count_does_not_query_per_entry(self):
+        url = reverse("ajax_filter_count", args=[self.campaign.id])
+        self._fill(2)
+        with CaptureQueriesContext(connection) as few:
+            self.client.get(url)
+        self._fill(50)
+        with CaptureQueriesContext(connection) as many:
+            self.assertEqual(self.client.get(url).json()["count"], 52)
+        self.assertEqual(len(few), len(many))
+
+    def test_audit_page_copes_with_a_large_pool(self):
+        self._fill(1000)
+        raffle = conduct_raffle(self.campaign, [(self.prize, 5)],
+                                self.campaign.submissions.all())
+        started = time.monotonic()
+        page = self.client.get(reverse("raffle_audit", args=[raffle.id]))
+        self.assertLess(time.monotonic() - started, 2)
+        first = raffle.participant_pool_snapshot[0]
+        self.assertContains(page, f"<li>#{first} — Ana N0</li>", html=True)
+
+    def test_audit_page_still_lists_deleted_entries_by_number(self):
+        self._fill(3)
+        raffle = conduct_raffle(self.campaign, [(self.prize, 1)],
+                                self.campaign.submissions.all())
+        gone = self.campaign.submissions.exclude(wins__isnull=False).first()
+        gone_id = gone.id
+        gone.delete()
+        page = self.client.get(reverse("raffle_audit", args=[raffle.id]))
+        self.assertContains(page, f"<li>#{gone_id}</li>", html=True)
+
+    def test_campaign_page_shows_100_entries_at_a_time(self):
+        self._fill(250)
+        url = reverse("campaign_detail", args=[self.campaign.id])
+        for number, rows in ((1, 100), (2, 100), (3, 50)):
+            page = self.client.get(url, {"page": number})
+            self.assertContains(page, "/validity/", rows)
+        self.assertContains(self.client.get(url), ">250</span>")  # full total stays
+
+    def test_paging_keeps_the_filters(self):
+        self._fill(250)
+        page = self.client.get(reverse("campaign_detail", args=[self.campaign.id]),
+                               {"state": "SJ", "search": "Ana"})
+        self.assertContains(page, "?state=SJ&amp;search=Ana&amp;page=2")
+
+    def test_dashboard_times_match_the_draw_week(self):
+        entry = _entry(self.campaign, "z", at=datetime(2027, 1, 9, 5, 0, tzinfo=UTC))
+        raffle = conduct_raffle(self.campaign, [(self.prize, 1)],
+                                self.campaign.submissions.filter(pk=entry.pk))
+        for name, pk in (("campaign_detail", self.campaign.id), ("raffle_results", raffle.id)):
+            self.assertContains(self.client.get(reverse(name, args=[pk])), "08/01/2027 23:00")
+
+
+class OldRaffleTests(TestCase):
+    def test_a_1_0_raffle_stored_out_of_order_still_verifies(self):
+        campaign = _campaign()
+        prize = Prize.objects.create(campaign=campaign, name="P", quantity=5)
+        for n in range(30):
+            _entry(campaign, str(n))
+        raffle = conduct_raffle(campaign, [(prize, 5)], campaign.submissions.all())
+        raffle.participant_pool_snapshot = raffle.participant_pool_snapshot[::-1]
+        raffle.save()
+        self.assertEqual(verify_raffle_audit(raffle), {"status": "ok"})

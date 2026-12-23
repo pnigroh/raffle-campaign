@@ -2,6 +2,7 @@ from django.shortcuts import render, redirect, get_object_or_404
 from django.contrib.auth.decorators import login_required
 from django.contrib.auth import views as auth_views
 from django.contrib import messages
+from django.core.paginator import Paginator
 from django.core.exceptions import PermissionDenied
 from django.utils import timezone
 from django.utils.dateparse import parse_date
@@ -282,9 +283,14 @@ def campaign_detail(request, campaign_id):
     codes_available = codes_total - codes_used
     raffles = campaign.raffles.prefetch_related('winners__prize', 'winners__submission').order_by('-conducted_at')
 
+    page = Paginator(submissions, 100).get_page(request.GET.get('page'))
+    page_query = request.GET.copy()
+    page_query.pop('page', None)
+
     return render(request, 'campaigns/campaign_detail.html', {
         'campaign': campaign,
-        'submissions': submissions,
+        'submissions': page,
+        'page_query': page_query.urlencode(),
         'prizes': prizes,
         'next_prize_order': next_prize_order,
         'states': states,
@@ -516,7 +522,7 @@ def ajax_filter_count(request, campaign_id):
         include_already_participated=request.GET.get('include_already_participated') == 'on',
     )
     entries = eligible_entries(
-        campaign, pool.only('id', 'extra_data'), date_from, date_to)
+        campaign, pool.only('id', 'campaign', 'extra_data'), date_from, date_to)
 
     return JsonResponse({
         'count': len(entries),
@@ -621,13 +627,12 @@ def raffle_audit(request, raffle_id):
         raise PermissionDenied("You don't have access to this raffle.")
 
     verify_result = verify_raffle_audit(raffle)
-    pool_submissions = list(
-        Submission.objects.filter(id__in=raffle.participant_pool_snapshot)
-        .order_by('id')
-    )
-    pool_existing_ids = {s.id for s in pool_submissions}
-    missing_pool_ids = [sid for sid in raffle.participant_pool_snapshot
-                        if sid not in pool_existing_ids]
+    pool_names = {
+        entry.id: entry.full_name
+        for entry in Submission.objects.filter(id__in=raffle.participant_pool_snapshot)
+    }
+    pool_entries = [(sid, pool_names.get(sid)) for sid in raffle.participant_pool_snapshot]
+    missing_pool_ids = [sid for sid, name in pool_entries if name is None]
     winners = raffle.winners.select_related('submission', 'prize').order_by(
         'prize__order', 'position'
     )
@@ -640,7 +645,7 @@ def raffle_audit(request, raffle_id):
         'raffle': raffle,
         'campaign': raffle.campaign,
         'verify_result': verify_result,
-        'pool_submissions': pool_submissions,
+        'pool_entries': pool_entries,
         'missing_pool_ids': missing_pool_ids,
         'winners': winners,
         'restored_count': restored_count,

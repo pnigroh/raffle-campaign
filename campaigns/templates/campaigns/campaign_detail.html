@@ -1,5 +1,5 @@
 {% extends "campaigns/base.html" %}
-{% load i18n %}
+{% load i18n tz %}
 
 {% block title %}{{ campaign.name }} · Promo-Domo{% endblock %}
 {% block topbar_title %}{{ campaign.name }}{% endblock %}
@@ -239,7 +239,7 @@
 <div class="card mb-4">
   <div class="card-header d-flex align-items-center justify-content-between">
     <span><i class="bi bi-person-lines-fill me-2 text-primary"></i>{% trans "Participaciones" %}
-      <span class="badge bg-primary rounded-pill ms-1">{{ submissions.count }}</span>
+      <span class="badge bg-primary rounded-pill ms-1">{{ submissions.paginator.count }}</span>
     </span>
     {% if state_filter or county_filter or search %}
       <span class="text-muted-sm">
@@ -267,7 +267,7 @@
       <tbody>
         {% for sub in submissions %}
         <tr {% if not sub.is_valid %}style="background:#fef2f2;"{% endif %}>
-          <td class="text-muted-sm">{{ forloop.counter }}</td>
+          <td class="text-muted-sm">{{ forloop.counter0|add:submissions.start_index }}</td>
           <td class="fw-semibold">{{ sub.full_name }}</td>
           <td>{{ sub.email }}</td>
           <td>{{ sub.phone }}</td>
@@ -335,7 +335,7 @@
               <span class="text-muted-sm">—</span>
             {% endif %}
           </td>
-          <td><span class="text-muted-sm">{{ sub.submitted_at|date:"d/m/Y H:i" }}</span></td>
+          <td><span class="text-muted-sm">{{ sub.submitted_at|timezone:campaign.tzinfo|date:"d/m/Y H:i" }}</span></td>
           <td>
             <form method="post" action="{% url 'submission_set_validity' campaign.id sub.id %}" class="d-inline">
               {% csrf_token %}
@@ -370,6 +370,17 @@
       </tbody>
     </table>
   </div>
+  {% if submissions.has_other_pages %}
+  <nav class="d-flex align-items-center justify-content-center gap-3 p-3" aria-label="{% trans "Páginas" %}">
+    {% if submissions.has_previous %}
+      <a class="btn btn-sm btn-outline-secondary" href="?{% if page_query %}{{ page_query }}&amp;{% endif %}page={{ submissions.previous_page_number }}">{% trans "Anterior" %}</a>
+    {% endif %}
+    <span class="text-muted-sm">{{ submissions.number }} / {{ submissions.paginator.num_pages }}</span>
+    {% if submissions.has_next %}
+      <a class="btn btn-sm btn-outline-secondary" href="?{% if page_query %}{{ page_query }}&amp;{% endif %}page={{ submissions.next_page_number }}">{% trans "Siguiente" %}</a>
+    {% endif %}
+  </nav>
+  {% endif %}
 </div>
 
 <!-- Raffle History -->
@@ -396,8 +407,8 @@
         {% for raffle in raffles %}
         <tr>
           <td>
-            <span class="fw-semibold">{{ raffle.conducted_at|date:"d/m/Y" }}</span>
-            <div class="text-muted-sm">{{ raffle.conducted_at|date:"H:i" }}</div>
+            <span class="fw-semibold">{{ raffle.conducted_at|timezone:campaign.tzinfo|date:"d/m/Y" }}</span>
+            <div class="text-muted-sm">{{ raffle.conducted_at|timezone:campaign.tzinfo|date:"H:i" }}</div>
           </td>
           <td>{{ raffle.conducted_by.username|default:"—" }}</td>
           <td>{{ raffle.total_participants }}</td>

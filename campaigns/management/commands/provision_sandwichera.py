@@ -6,7 +6,7 @@ speaks to people as *vos* (participá), the other as *tú* (participa).
 Dates and domain are placeholders until the client confirms them. On a re-run
 the command refreshes names, colours, theme and form fields, and leaves alone
 what an operator may have changed: dates (unless --reset-dates), time zone, win
-limit, active flag and prize quantity.
+limit, active flag, prize quantity and domain (unless --domain).
 
     python manage.py provision_sandwichera
     python manage.py provision_sandwichera --domain example.com --force-theme
@@ -82,7 +82,11 @@ class Command(BaseCommand):
     help = "Provision the two Bimbo 'Sandwichera de Osito' campaigns."
 
     def add_arguments(self, parser):
-        parser.add_argument("--domain", default=DOMAIN)
+        parser.add_argument(
+            "--domain",
+            help="Move both campaigns to this hostname. Without it, existing "
+                 f"campaigns stay where they are and new ones start on {DOMAIN}.",
+        )
         parser.add_argument(
             "--force-theme", action="store_true",
             help="Re-copy the theme into THEMES_ROOT even if it is already there.",
@@ -94,16 +98,15 @@ class Command(BaseCommand):
 
     @transaction.atomic
     def handle(self, *args, **opts):
-        domain, _ = Domain.objects.get_or_create(hostname=opts["domain"])
         theme, _ = Theme.objects.update_or_create(
             slug=THEME_SLUG,
             defaults={"name": THEME_NAME, "description": THEME_DESCRIPTION},
         )
         copy_repo_theme_to_themes_root(THEME_SLUG, force=opts["force_theme"])
         for spec in CAMPAIGNS:
-            self._campaign(spec, domain, theme, opts["reset_dates"])
+            self._campaign(spec, opts["domain"], theme, opts["reset_dates"])
 
-    def _campaign(self, spec, domain, theme, reset_dates):
+    def _campaign(self, spec, hostname, theme, reset_dates):
         # By slug alone, so a domain change moves the campaign holding the
         # entries instead of starting a second one. See provision_principe.
         existing = list(Campaign.objects.filter(slug=spec["slug"]))
@@ -124,7 +127,8 @@ class Command(BaseCommand):
         )
         if created or reset_dates:
             campaign.start_date, campaign.end_date = START, END
-        campaign.domain = domain
+        if created or hostname:
+            campaign.domain, _ = Domain.objects.get_or_create(hostname=hostname or DOMAIN)
         campaign.theme = theme
         campaign.name = campaign.description = spec["name"]
         campaign.wording = spec["wording"]
@@ -137,4 +141,4 @@ class Command(BaseCommand):
         Prize.objects.get_or_create(
             campaign=campaign, name=PRIZE_NAME, defaults={"quantity": PRIZE_QUANTITY})
         self.stdout.write(self.style.SUCCESS(
-            f"{'created' if created else 'updated'} {campaign.slug} on {domain.hostname}"))
+            f"{'created' if created else 'updated'} {campaign.slug} on {campaign.domain.hostname}"))

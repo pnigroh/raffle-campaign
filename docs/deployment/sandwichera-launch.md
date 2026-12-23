@@ -27,9 +27,9 @@ Two campaigns, one theme: `sandwichera-osito-vos` (participá) and
 After any theme change: `python manage.py provision_sandwichera --force-theme`,
 and raise the `?v=` number on the stylesheet link if the CSS changed.
 
-`provision_sandwichera --domain X` puts **both** campaigns on X. Two web
-addresses means moving one of them in the admin (Campaign → Domain) afterwards,
-and not re-running the command with `--domain` for the other.
+Without `--domain`, the command leaves each campaign on its current web address.
+`--domain X` moves **both** campaigns to X. For two web addresses, set each one
+in the admin (Campaign → Domain) and do not use `--domain` again.
 
 ## Server steps
 

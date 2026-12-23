@@ -105,6 +105,18 @@ class ProvisionTests(_IsolatedRootsMixin, TestCase):
         after = Campaign.objects.filter(domain__hostname="osito.test")
         self.assertEqual(set(after.values_list("id", flat=True)), before)
 
+    def test_rerun_without_a_domain_leaves_each_campaign_where_it_is(self):
+        _provision()
+        other = Domain.objects.create(hostname="osito-tu.test")
+        Campaign.objects.filter(slug=TU).update(domain=other)
+        call_command("provision_sandwichera", force_theme=True, verbosity=0)
+        self.assertEqual(Campaign.objects.get(slug=VOS).domain.hostname, TEST_HOST)
+        self.assertEqual(Campaign.objects.get(slug=TU).domain.hostname, "osito-tu.test")
+
+    def test_new_campaigns_start_on_localhost(self):
+        call_command("provision_sandwichera", verbosity=0)
+        self.assertEqual(Campaign.objects.get(slug=VOS).domain.hostname, "localhost")
+
     def test_refuses_to_guess_when_a_slug_is_duplicated(self):
         _provision()
         c = Campaign.objects.get(slug=TU)

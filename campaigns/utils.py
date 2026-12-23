@@ -138,7 +138,9 @@ def conduct_raffle(campaign, prizes_with_quantities, submission_qs,
     return raffle
 
 
-_PHONE_LIKE = re.compile(r"[+-][\d\s().-]+")
+# "+506 8888-8888" is safe: the space keeps it from parsing as arithmetic.
+# "+506-8888-8888" is not: a spreadsheet would show -17270.
+_PHONE_LIKE = re.compile(r"\+\d+( \d[\d-]*)*")
 
 
 def _plain_text(value):
@@ -238,6 +240,8 @@ def verify_raffle_audit(raffle):
                                    "is not supported by this verifier."}}
 
     snapshot_ids = list(raffle.participant_pool_snapshot)
+    if raffle.algorithm_version == '1.0':
+        snapshot_ids.sort()  # 1.0 always shuffled in ID order, however it was stored
     existing_ids = set(
         Submission.objects.filter(id__in=snapshot_ids).values_list('id', flat=True))
     if len(existing_ids) != len(snapshot_ids):

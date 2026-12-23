@@ -118,8 +118,8 @@
           </div>
         {% endif %}
         <ul class="list-unstyled mb-0" style="font-family:monospace; font-size:0.85rem;">
-          {% for sid in raffle.participant_pool_snapshot %}
-            <li>#{{ sid }}{% for sub in pool_submissions %}{% if sub.id == sid %} — {{ sub.full_name }}{% endif %}{% endfor %}</li>
+          {% for sid, name in pool_entries %}
+            <li>#{{ sid }}{% if name is not None %} — {{ name }}{% endif %}</li>
           {% endfor %}
         </ul>
       </div>
