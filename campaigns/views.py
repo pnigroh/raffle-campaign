@@ -193,6 +193,27 @@ def submission_success(request, campaign_slug):
     return _render_theme_template(request, campaign, "submission_success.html", {'campaign': campaign})
 
 
+# Extra pages a theme may offer through its page.html.
+THEME_PAGES = {
+    "mis-huellitas": "Mis Huellitas",
+    "ganadores": "Ganadores",
+    "contacto": "Contacto",
+}
+
+
+def theme_page(request, campaign_slug, page):
+    """A campaign's menu page. Stays up whether or not the promo is open."""
+    from django.http import Http404
+    if page not in THEME_PAGES:
+        raise Http404("Unknown page")
+    campaign = _get_campaign_for_host(request, campaign_slug)
+    return _render_theme_template(request, campaign, "page.html", {
+        "campaign": campaign,
+        "page_slug": page,
+        "page_title": THEME_PAGES[page],
+    })
+
+
 def submission_form_preview(request, campaign_slug, variant):
     from django.http import Http404
     if variant not in ("a", "b", "c"):
