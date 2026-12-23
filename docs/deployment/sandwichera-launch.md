@@ -1,12 +1,14 @@
 # Launching Bimbo "Sandwichera de Osito"
 
 Two campaigns, one theme: `sandwichera-osito-vos` (participá) and
-`sandwichera-osito-tu` (participa). As of 2026-12-23 they exist only locally, at
-`http://localhost:8500/submit/<slug>/`.
+`sandwichera-osito-tu` (participa). Live since 2026-12-23 as a client demo at
+`https://bimbotepremia.com/submit/<slug>/`.
 
 ## Needed from the client first
 
-- [ ] Countries, promo dates and web address for each campaign.
+- [x] Web address: `bimbotepremia.com`, for both versions.
+- [ ] Countries and promo dates for each campaign.
+- [ ] Which version the home page opens (now `-vos`).
 - [ ] The real win limit. It must match the published terms.
 - [ ] Terms of use and privacy policy, to link from the consent text.
 - [ ] Content for Mis Huellitas, Ganadores and Contacto.
@@ -20,6 +22,7 @@ Two campaigns, one theme: `sandwichera-osito-vos` (participá) and
 | Dates that open and close the form | `START`, `END` in `provision_sandwichera.py`, then run it with `--reset-dates` |
 | Dates in the footer | the `footer` line in all three theme templates |
 | Time zone | Admin → Campaign → Schedule. Panama is `America/Panama`; the rest of Central America matches Costa Rica |
+| Home page version | the `location = /` line in nginx `sites-available/bimbotepremia` |
 | Win limit | Admin → Campaign → Submission rules |
 | Menu page content | `campaigns/themes/sandwichera-osito/page.html`, one branch per `page_slug` |
 | Hero wording | `submission_form.html` |
@@ -33,9 +36,10 @@ in the admin (Campaign → Domain) and do not use `--domain` again.
 
 ## Server steps
 
-Follow `principe-launch.md` for DNS, `.env.prod`, nginx, the certificate and
-the deploy, using `provision_sandwichera` in place of `provision_principe`.
-Run `migrate`: this release adds migration 0024.
+Already done: DNS, certificate, `.env.prod`, nginx, migration 0024. The old demo
+links on `futbolerosnb.com` redirect here.
+
+Before opening to the public, delete the demo entries so they cannot win.
 
 The form takes no photos, so entries add almost nothing to the disk.
 
